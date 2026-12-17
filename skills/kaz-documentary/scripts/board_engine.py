@@ -2,6 +2,7 @@ import os, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import numpy as np, cv2, math, sys, subprocess, os
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
+import fullscreen as FS
 from hd import SD, SFont, KS, PXW, PXH, MONO, SERIF   # resolution layer: see hd.py
 
 A = "/mnt/user-data/attachments/b9ecba84-ee6d-5a3b-a63d-23d7e25b8125/"
@@ -151,7 +152,7 @@ def blend(frame, bgra, M):
 
 def card_M(cd, C, extra_scale=1, dy=0):
     h, w = cd["img"].shape[:2]
-    rr = math.radians(cd["rot"]); k = extra_scale / R
+    rr = math.radians(cd["rot"]); k = extra_scale / cd.get("R", R)
     c, s = math.cos(rr)*k, math.sin(rr)*k
     L = np.array([[c, -s, cd["c"][0] - (c*w/2 - s*h/2)], [s, c, cd["c"][1] + dy - (s*w/2 + c*h/2)], [0, 0, 1]])
     Wm = np.vstack([world_M(C), [0, 0, 1]])
@@ -271,6 +272,13 @@ def build():
     add(make_card(IMG["trial"], 700), 3750, 2150, 2, 85.2)
     return make_stamp("FAILED")
 
+# ---------- full-screen scenes (references/fullscreen-scenes.md) ----------
+CARD = {}        # name -> card, filled in build() with CARD["heli"] = CARDS[-1]
+def quad_of(key, t):
+    cd = CARD[key]
+    return FS.card_quad(cd["img"], cd["c"], cd["rot"], cd.get("R", R), lambda p: to_screen(p, cam(t)), border=cd.get("border", 14))
+SCENES = None    # or FS.Scenes([dict(img=..., card="heli", t0=8.6, t1=12.5, move="push"), ...], quad_of)
+
 def render(frames, out):
     bg = build_bg(); stamp = build()
     yy = (np.arange(PXH)/KS)[:, None]; xx = (np.arange(PXW)/KS)[None, :]; vig = 1 - .45*np.clip(((xx-W/2)/(W*.62))**2 + ((yy-H/2)/(H*.62))**2, 0, 1)
@@ -283,12 +291,15 @@ def render(frames, out):
         for st in (53.55, 69.25):  # shakes
             if st < t < st+.35:
                 k = (1-(t-st)/.35)*14; C[0] += k*math.sin(t*90)/C[2]; C[1] += k*math.cos(t*77)/C[2]
+        if SCENES and SCENES.covers(t):            # a full-screen scene hides the board: skip drawing it
+            f = SCENES.apply(None, t).astype(np.float32) * vig + grains[fi % 6] * .6
+            ff.stdin.write(np.clip(f, 0, 255).astype(np.uint8).tobytes()); continue
         frame = cv2.warpAffine(bg, world_M(C), (PXW, PXH), flags=cv2.INTER_LINEAR, borderValue=(38, 38, 24)).astype(np.float32)
         for cd in CARDS:
             if t < cd["t0"]: continue
             u = (t - cd["t0"]) / .45
             sc = 1.12 - .12*backout(u); dy = -60*(1-ease(u))
-            p = to_screen(cd["c"], C); r = max(cd["img"].shape[:2]) / R * C[2]
+            p = to_screen(cd["c"], C); r = max(cd["img"].shape[:2]) / cd.get("R", R) * C[2]
             if p[0]+r < 0 or p[0]-r > W or p[1]+r < 0 or p[1]-r > H: continue
             im = cd["img"]
             if u < 1:
@@ -301,6 +312,7 @@ def render(frames, out):
         frame = np.clip(frame, 0, 255).astype(np.uint8)
         frame = draw_overlays(frame, t, C)
         frame = screen_overlays(frame, t)
+        if SCENES: frame = SCENES.apply(frame, t)
         f = frame.astype(np.float32)
         # fired flash + rgb split
         for st in (69.25,):
