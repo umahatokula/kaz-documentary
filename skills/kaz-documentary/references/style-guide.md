@@ -3,7 +3,7 @@
 Distilled from four reference edits: a map evidence-board film, a news-on-paper piece, a scrapbook dossier and a crime-scene board. The vintage 2D layer was added afterwards.
 
 ## 1. Grammar (always)
-- **One continuous camera** over one big world surface. Pushes, pulls, pans and slight tilts; no hard cuts.
+- **One continuous camera** over one big world surface. Pushes, pulls, pans and slight tilts; no hard cuts. Full-screen scenes keep this: the picture grows out of its pinned card and returns to a card.
 - **Shallow 3D cards:** rotated ±2–8°, soft drop shadow, cream paper border.
 - **One accent colour (red #d0312d).** Use it for circles, underlines, strings, pins, stamps and key labels, and for nothing else.
 - **Marks synced to the voiceover:** a circle or underline draws on the spoken word in 8–15 frames, with a hand-drawn wobble.

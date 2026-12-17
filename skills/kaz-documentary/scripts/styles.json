@@ -36,6 +36,12 @@
        "newspaper": "Newsprint: invented masthead, headlines setting, halftone photos, red pen marks, page wipes. When the press is part of the story (recon_newspaper.py).",
        "courtroom_sketch": "Courtroom-artist pastels: hatched figures, benches, witness box, draw-on sweeps. Trials, inquiries, testimony (recon_sketch.py).",
        "none": "No reconstruction; the board carries the whole episode."}},
+    {"key": "fullscreen", "group": "look", "rotate": 0, "question": "How much of the episode should leave the board for full-screen AI scenes?",
+     "options": {
+       "balanced": "About 35-45% full screen: the board for structure, full screen for events that happened.",
+       "accents": "About 10-20%: three to six key moments only. The board leads.",
+       "lead": "About 55-65%: scenes carry the story, the board returns for maps, links and documents.",
+       "none": "The whole episode stays on the board."}},
     {"key": "map_style", "group": "look", "rotate": 1, "question": "Which map style?",
      "options": {
        "geographic": "Country outlines from Natural Earth, tinted in the theme (themes.draw_geo_map).",
