@@ -42,6 +42,15 @@ The board explains; full screen shows. Mixing them keeps the evidence-board iden
 
 Moves: `push` to close in, `pull` to reveal, `left`/`right` for travel, `handheld` inside vehicles, `still` for grief. Weather is light: `rain` outside only (not over a windscreen that already has drops), `mist` over hills, `dust` in dry places.
 
+## Clips and captions
+
+- Existing video clips (Flow or Veo reenactments, terrain flyovers) work as scenes too: pass the `.mp4` as `img` with `in` (start second) and optionally `speed` and `flip`. A clip plays inside the scene, so give it `move="still"` or a gentle move. Make its pinned print with `FS.print_of(clip, sec=in, flip=flip)` so the landing matches.
+- Clips already carrying their own credit or labels (terrain renders) take `label=None`.
+- `caption` types a short line in a tape box (place and date, or whose version a shot shows). Use it instead of a board beat when a fact is one line long.
+- `fade_in` / `fade_out` start or end a chapter on a scene from or to black, with no card.
+- Prefer each clip once; for a second use take another `in` point and `flip` it.
+- In Flow, check that the prompt box is empty after each Enter. A prompt left in the box gets merged with the next one into a single image.
+
 ## 3. Sound, promo, checks
 
 - Add `SCENES.cues()` to `"whoosh"` in `cues.json` and `SCENES.busy()` to `busy.json`.

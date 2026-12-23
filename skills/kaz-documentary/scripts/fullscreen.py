@@ -25,6 +25,11 @@ Scene fields (times in seconds):
   depth      parallax strength, default 1 (0 turns it off). Uses <img>_depth.png, made by the `depth` command
   weather    rain | mist | dust (optional, light layers)
   border     paper border as a share of the picture width (default .0175 = 14 on an 800-wide card)
+  in, speed  for a video clip (.mp4/.mov): where it starts in the clip (s) and its playback speed (default 0, 1)
+  flip       True mirrors the picture (re-use a clip without it reading as a repeat)
+  caption    short typed line in a tape box, top left, once the scene is open (a place and date, whose version it is)
+  fade_in    True: no card; the scene fades up from black (the first shot of a film or chapter)
+  fade_out   True: no exit card; the scene fades to black
   label      small corner text, default "AI RECONSTRUCTION". Never remove it from a realistic AI picture
 
 Commands:
@@ -49,6 +54,34 @@ def ease(x): x = clamp(x); return 4*x*x*x if x < .5 else 1 - (-2*x+2)**3/2
 
 
 def depth_path(img): return os.path.splitext(img)[0] + "_depth.png"
+def is_video(p): return os.path.splitext(p)[1].lower() in (".mp4", ".mov", ".m4v", ".webm")
+
+
+class Clip:
+    """Sequential frame reader for a video clip; seeks only when asked to jump."""
+    def __init__(self, path):
+        self.cap = cv2.VideoCapture(path)
+        if not self.cap.isOpened(): raise FileNotFoundError(path)
+        self.fps = self.cap.get(cv2.CAP_PROP_FPS) or 30; self.n = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
+        self.cur, self.frame = -1, None
+
+    def at(self, sec):
+        i = max(0, min(self.n - 1, int(round(sec * self.fps))))
+        if i == self.cur: return self.frame
+        if not (self.cur < i <= self.cur + 8): self.cap.set(cv2.CAP_PROP_POS_FRAMES, i); self.cur = i - 1
+        while self.cur < i:
+            ok, f = self.cap.read()
+            if not ok: break
+            self.cur += 1; self.frame = f
+        return self.frame
+
+    def length(self): return self.n / self.fps
+
+
+def frame_of(path, sec=0.):
+    """One frame of a picture or clip (BGR)."""
+    if not is_video(path): return cv2.imread(path)
+    c = Clip(path); return c.at(min(sec, c.length() - 1 / c.fps))
 
 
 def label(f, txt, scale=None):
@@ -62,12 +95,14 @@ def label(f, txt, scale=None):
     return f
 
 
-def print_of(img, txt=LABEL, width=1600):
-    """Path of a labelled 16:9 print of an AI picture, for make_card(): pinned AI pictures carry the label too."""
-    out = os.path.splitext(img)[0] + "_print.png"
+def print_of(img, txt=LABEL, width=1600, sec=0., flip=False, out=None):
+    """Path of a labelled 16:9 print of an AI picture or a clip frame (at `sec`), for make_card(): pinned AI pictures
+    carry the label too. For a clip, pass the scene's `in` and `flip` so the print matches the scene's first frame."""
+    out = out or (os.path.splitext(img)[0] + (f"_{sec:g}{'f' if flip else ''}" if is_video(img) else "") + "_print.png")
     if not os.path.exists(out) or os.path.getmtime(out) < os.path.getmtime(img):
+        im = crop169(frame_of(img, sec)); im = cv2.flip(im, 1) if flip else im
         tmp = f"{out[:-4]}.{os.getpid()}.png"                       # render chunks run in parallel
-        cv2.imwrite(tmp, label(cv2.resize(crop169(cv2.imread(img)), (width, width*9//16), interpolation=cv2.INTER_AREA), txt)); os.replace(tmp, out)
+        cv2.imwrite(tmp, label(cv2.resize(im, (width, width*9//16), interpolation=cv2.INTER_AREA), txt)); os.replace(tmp, out)
     return out
 
 
@@ -80,15 +115,17 @@ def crop169(im):
 class Scenes:
     def __init__(self, scenes, quad_of):
         self.s = sorted([dict(dict(grow=.9, back=.8, join="dissolve", move="push", amount=1., focus=(.5, .5), depth=1.,
-                                   weather=None, label=LABEL, border=.0175), **s) for s in scenes], key=lambda s: s["t0"])
+                                   weather=None, label=LABEL, border=.0175, speed=1., flip=False, caption=None, fade_in=False, fade_out=False), **s) for s in scenes], key=lambda s: s["t0"])
         self.quad_of = quad_of
         for i, s in enumerate(self.s):
             prev = self.s[i-1] if i else None; nxt = self.s[i+1] if i+1 < len(self.s) else None
             s["after"] = prev if prev and abs(prev["t1"] - s["t0"]) < 1e-3 else None
             s["before"] = nxt if nxt and abs(nxt["t0"] - s["t1"]) < 1e-3 else None
             s.setdefault("exit_card", s.get("card"))
-            if not s["after"] and not s.get("card"): raise ValueError(f"scene at {s['t0']}: needs a card to grow from")
-            if not s["before"] and not s["exit_card"]: raise ValueError(f"scene at {s['t0']}: needs exit_card to return to")
+            s.setdefault("in", 0.)
+            if is_video(s["img"]): s["depth"] = 0
+            if not s["after"] and not s.get("card") and not s["fade_in"]: raise ValueError(f"scene at {s['t0']}: needs a card to grow from")
+            if not s["before"] and not s["exit_card"] and not s["fade_out"]: raise ValueError(f"scene at {s['t0']}: needs exit_card to return to")
             if nxt and nxt["t0"] < s["t1"] - 1e-3: raise ValueError(f"scenes overlap at {nxt['t0']}")
         yy, xx = np.mgrid[:PXH, :PXW].astype(np.float32)
         self.xx, self.yy = xx, yy
@@ -106,8 +143,8 @@ class Scenes:
 
     def _open(self, s, t):
         """0 = on the pin, 1 = fills the screen."""
-        a = 1. if s["after"] else ease((t - s["t0"]) / s["grow"])
-        b = 1. if s["before"] else 1 - ease((t - (s["t1"] - s["back"])) / s["back"])
+        a = 1. if s["after"] or s["fade_in"] else ease((t - s["t0"]) / s["grow"])
+        b = 1. if s["before"] or s["fade_out"] else 1 - ease((t - (s["t1"] - s["back"])) / s["back"])
         return min(a, b)
 
     def covers(self, t):
@@ -117,6 +154,9 @@ class Scenes:
     # ---- pictures ----
     def _load(self, s):
         p = s["img"]
+        if p not in self._pic and is_video(p):
+            if len(self._pic) > 5: self._pic.pop(next(iter(self._pic)))
+            self._pic[p] = (Clip(p), None)
         if p not in self._pic:
             im = cv2.imread(p)
             if im is None: raise FileNotFoundError(p)
@@ -145,7 +185,12 @@ class Scenes:
 
     def picture(self, s, t, o=1.):
         """The scene itself at full size (uint8 BGR). o: how far open it is; at 0 it matches the pinned print exactly."""
-        im, d = self._load(s); h, w = im.shape[:2]
+        im, d = self._load(s)
+        if isinstance(im, Clip):
+            f = im.at(s["in"] + (t - s["t0"]) * s["speed"])
+            im = cv2.resize(crop169(f), (PXW, PXH), interpolation=cv2.INTER_AREA if f.shape[1] > PXW else cv2.INTER_LINEAR)
+        if s["flip"]: im = cv2.flip(im, 1)
+        h, w = im.shape[:2]
         z, px, py = self._cam(s, t); z, px, py = 1 + (z - 1) * o, px * o, py * o; fx, fy = s["focus"]
         k = w / PXW / z                                             # source px per screen px
         mx = np.float32((fx + px) * w); my = np.float32((fy + py) * h)
@@ -187,10 +232,30 @@ class Scenes:
         return f
 
     # ---- compositing ----
+    def _caption(self, f, s, t):
+        txt = s["caption"]
+        if not txt: return f
+        t0 = (s["t0"] if s["after"] or s["fade_in"] else s["t0"] + s["grow"]) + .35
+        if t < t0: return f
+        n = min(len(txt), int((t - t0) * 24)); a = 1 - ss((t - (s["t1"] - (0 if s["before"] else s["back"]) - .45)) / .4)
+        if a <= 0 or n <= 0: return f
+        k = f.shape[1] / W; fm = ImageFont.truetype(MONO, int(30 * k)); tw = fm.getlength(txt + "_")
+        x0, y0, x1, y1 = [int(v) for v in (60*k, 62*k, 60*k + tw + 30*k, 116*k)]
+        roi = Image.fromarray(cv2.cvtColor(f[y0:y1, x0:x1], cv2.COLOR_BGR2RGB)); d = ImageDraw.Draw(roi, "RGBA")
+        d.rectangle([0, 0, x1-x0, y1-y0], fill=(14, 14, 14, int(215*a)))
+        d.rectangle([0, 0, int(6*k), y1-y0], fill=(208, 49, 45, int(235*a)))
+        cur = "_" if n < len(txt) or int(t * 2.5) % 2 == 0 else ""
+        d.text((18*k, 10*k), txt[:n] + cur, font=fm, fill=(235, 235, 228, int(240*a)))
+        f = f.copy(); f[y0:y1, x0:x1] = cv2.cvtColor(np.array(roi), cv2.COLOR_RGB2BGR)
+        return f
+
     def apply(self, frame, t):
         s = self.at(t)
         if not s: return frame
         o = self._open(s, t); pic = self.picture(s, t, o)
+        if s["fade_in"] and not s["after"] and t - s["t0"] < .8: pic = cv2.convertScaleAbs(pic, alpha=ss((t - s["t0"]) / .8))
+        if s["fade_out"] and not s["before"] and s["t1"] - t < .8: pic = cv2.convertScaleAbs(pic, alpha=ss((s["t1"] - t) / .8))
+        if o >= .9999: pic = self._caption(pic, s, t)
         if s["after"]:
             p = s["after"]; u = (t - s["t0"])
             if s["join"] == "dissolve" and u < .7:
@@ -228,8 +293,8 @@ class Scenes:
         """whoosh times for sound_bed.py: one on each grow and each return."""
         w = []
         for s in self.s:
-            if not s["after"]: w.append(round(s["t0"] + .1, 2))
-            if not s["before"]: w.append(round(s["t1"] - s["back"], 2))
+            if not s["after"] and not s["fade_in"]: w.append(round(s["t0"] + .1, 2))
+            if not s["before"] and not s["fade_out"]: w.append(round(s["t1"] - s["back"], 2))
         return w
 
     def busy(self):
